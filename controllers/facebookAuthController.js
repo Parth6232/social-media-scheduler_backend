@@ -79,7 +79,7 @@ exports.facebookCallback = async (req, res) => {
     if (!pages || pages.length === 0) {
       return res
         .status(400)
-        .send(renderResultPage("Page Not Found", "Koi Facebook Page nahi mili. Pehle ek Facebook Page banao.", false));
+        .send(renderResultPage("Page Not Found", "No Facebook Page found. Please create a Facebook Page first.", false));
     }
 
     // NAYA: pehle sirf pages[0] (pehla page) save hota tha. Ab jitne bhi
@@ -141,7 +141,7 @@ exports.facebookCallback = async (req, res) => {
       parts.push(`${savedInstagramCount} Instagram account${savedInstagramCount > 1 ? "s" : ""} connected`);
     }
 
-    return res.send(renderResultPage("Success!", parts.join(" aur ") + ".", true));
+    return res.send(renderResultPage("Success!", parts.join(" and ") + ".", true));
   } catch (error) {
     const fbError = error.response?.data?.error?.message || error.message;
     console.error("Facebook OAuth error:", error.response?.data || error.message);

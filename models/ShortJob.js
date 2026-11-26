@@ -40,6 +40,7 @@ const shortJobSchema = new mongoose.Schema(
         progress: { type: Number, default: 0 },
         stage: { type: String, default: "Queue me hai" },
         error: String,
+        errorDetail: String,
         warning: String,
 
         clips: [clipSchema],

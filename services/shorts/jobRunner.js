@@ -16,6 +16,7 @@ const { pickMomentsFast } = require("./fastPicker");
 const FAST = process.env.SHORTS_FAST_MODE !== "false";
 const { detectFace } = require("./facecam");
 const { renderClip } = require("./renderer");
+const { friendlyMessage } = require("../../utils/errorHandler");
 
 const jobDirOf = (id) => path.join(cfg.JOBS_DIR, String(id));
 
@@ -35,8 +36,19 @@ async function pump() {
         try {
             await runJob(id);
         } catch (e) {
-            console.error("[Shorts] Job fail:", e.message);
-            await ShortJob.updateOne({ _id: id }, { $set: { status: "failed", stage: "Fail ho gaya", error: e.message } });
+            console.error("[Shorts] Job failed", id, e.stack);
+            const friendly = friendlyMessage(e);
+            await ShortJob.updateOne(
+                { _id: id },
+                {
+                    $set: {
+                        status: "failed",
+                        stage: "Failed",
+                        error: friendly.message,
+                        errorDetail: e.message,
+                    },
+                }
+            );
         }
     }
     running = false;

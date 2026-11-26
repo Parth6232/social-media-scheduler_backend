@@ -2,6 +2,7 @@ const User = require("../models/User");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { sendOtpEmail, sendNewDeviceOtpEmail, sendNewDeviceAddedEmail } = require("../utils/sendEmail");
+const { sendError } = require("../utils/errorHandler");
 
 // Helper: email hamesha ek jaisa format me store/search ho (lowercase + trim)
 // Ye "Invalid credentials" wale bugs se bachata hai jo case/extra-space ki wajah se hote hain
@@ -13,7 +14,7 @@ exports.signup = async (req, res) => {
     const { name, email, password } = req.body;
 
     if (!name || !email || !password) {
-      return res.status(400).json({ message: "Sabhi fields zaroori hain" });
+      return res.status(400).json({ message: "All fields are required." });
     }
 
     const cleanEmail = normalizeEmail(email);
@@ -22,7 +23,7 @@ exports.signup = async (req, res) => {
     // check karo user pehle se hai kya
     const existingUser = await User.findOne({ email: cleanEmail });
     if (existingUser) {
-      return res.status(400).json({ message: "User already exists" });
+      return res.status(400).json({ message: "User already exists." });
     }
 
     // password ko hash karo (plain text kabhi store mat karo)
@@ -38,10 +39,10 @@ exports.signup = async (req, res) => {
 
     console.log("✅ SIGNUP SUCCESS →", { email: user.email, userId: user._id.toString() });
 
-    res.status(201).json({ message: "User created", userId: user._id });
+    res.status(201).json({ message: "User created successfully.", userId: user._id });
   } catch (error) {
     console.log("❌ SIGNUP ERROR →", error.message);
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "authController.signup");
   }
 };
 
@@ -51,7 +52,7 @@ exports.login = async (req, res) => {
     const { email, password, deviceId } = req.body;
 
     if (!email || !password) {
-      return res.status(400).json({ message: "Email aur password zaroori hain" });
+      return res.status(400).json({ message: "Email and password are required." });
     }
 
     const cleanEmail = normalizeEmail(email);
@@ -61,14 +62,14 @@ exports.login = async (req, res) => {
     const user = await User.findOne({ email: cleanEmail });
     if (!user) {
       console.log("❌ USER NOT FOUND for email:", cleanEmail);
-      return res.status(400).json({ message: "Invalid credentials" });
+      return res.status(400).json({ message: "Invalid credentials." });
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
     console.log("🔑 PASSWORD MATCH RESULT:", isMatch, "for email:", cleanEmail);
 
     if (!isMatch) {
-      return res.status(400).json({ message: "Invalid credentials" });
+      return res.status(400).json({ message: "Invalid credentials." });
     }
 
     // Facebook/App-review tester account — isko device OTP check se bypass karo
@@ -86,7 +87,7 @@ exports.login = async (req, res) => {
       );
 
       return res.json({
-        message: "Login successful",
+        message: "Login successful.",
         token,
         user: {
           userId: user._id,
@@ -97,7 +98,7 @@ exports.login = async (req, res) => {
     }
 
     if (!deviceId) {
-      return res.status(400).json({ message: "Device identifier missing" });
+      return res.status(400).json({ message: "Device identifier is missing." });
     }
 
     // check karo ki ye device pehle se trusted hai ya nahi
@@ -121,7 +122,7 @@ exports.login = async (req, res) => {
       console.log("📧 New device OTP sent to:", user.email);
 
       return res.status(200).json({
-        message: "Naya device detect hua. Aapke email par OTP bheja gaya hai.",
+        message: "New device detected. An OTP has been sent to your email.",
         otpRequired: true,
         email: user.email,
       });
@@ -137,7 +138,7 @@ exports.login = async (req, res) => {
     console.log("✅ LOGIN SUCCESS (trusted device) →", user.email);
 
     res.json({
-      message: "Login successful",
+      message: "Login successful.",
       token,
       user: {
         userId: user._id,
@@ -147,7 +148,7 @@ exports.login = async (req, res) => {
     });
   } catch (error) {
     console.log("❌ LOGIN ERROR →", error.message);
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "authController.login");
   }
 };
 
@@ -157,14 +158,14 @@ exports.verifyDeviceOtp = async (req, res) => {
     const { email, otp, deviceId } = req.body;
 
     if (!email || !otp || !deviceId) {
-      return res.status(400).json({ message: "Sabhi fields zaroori hain" });
+      return res.status(400).json({ message: "All fields are required." });
     }
 
     const cleanEmail = normalizeEmail(email);
 
     const user = await User.findOne({ email: cleanEmail });
     if (!user || !user.deviceOtp || !user.deviceOtpExpiry) {
-      return res.status(400).json({ message: "Invalid ya expired OTP" });
+      return res.status(400).json({ message: "Invalid or expired OTP." });
     }
 
     if (Date.now() > user.deviceOtpExpiry) {
@@ -172,16 +173,16 @@ exports.verifyDeviceOtp = async (req, res) => {
       user.deviceOtpExpiry = null;
       user.pendingDeviceId = null;
       await user.save();
-      return res.status(400).json({ message: "OTP expire ho chuka hai, dobara login try karein" });
+      return res.status(400).json({ message: "OTP has expired. Please try logging in again." });
     }
 
     if (user.pendingDeviceId !== deviceId) {
-      return res.status(400).json({ message: "Device mismatch, dobara login try karein" });
+      return res.status(400).json({ message: "Device mismatch. Please try logging in again." });
     }
 
     const isOtpValid = await bcrypt.compare(otp, user.deviceOtp);
     if (!isOtpValid) {
-      return res.status(400).json({ message: "Invalid OTP" });
+      return res.status(400).json({ message: "Invalid OTP." });
     }
 
     // OTP sahi hai — is device ko trusted list me add karo
@@ -209,7 +210,7 @@ exports.verifyDeviceOtp = async (req, res) => {
     console.log("✅ DEVICE OTP VERIFIED, login complete →", user.email);
 
     res.json({
-      message: "Login successful",
+      message: "Login successful.",
       token,
       user: {
         userId: user._id,
@@ -219,7 +220,7 @@ exports.verifyDeviceOtp = async (req, res) => {
     });
   } catch (error) {
     console.log("❌ VERIFY OTP ERROR →", error.message);
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "authController.verifyDeviceOtp");
   }
 };
 
@@ -229,7 +230,7 @@ exports.forgotPassword = async (req, res) => {
     const { email } = req.body;
 
     if (!email) {
-      return res.status(400).json({ message: "Email zaroori hai" });
+      return res.status(400).json({ message: "Email is required." });
     }
 
     const cleanEmail = normalizeEmail(email);
@@ -238,7 +239,7 @@ exports.forgotPassword = async (req, res) => {
 
     if (!user) {
       return res.status(404).json({
-        message: "Is email se humare paas koi account nahi hai",
+        message: "No account found with this email address.",
       });
     }
 
@@ -257,11 +258,11 @@ exports.forgotPassword = async (req, res) => {
     console.log("📧 Password reset OTP sent to:", user.email);
 
     res.json({
-      message: "Is email pe OTP bhej diya gaya hai",
+      message: "An OTP has been sent to this email address.",
     });
   } catch (error) {
     console.log("❌ FORGOT PASSWORD ERROR →", error.message);
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "authController.forgotPassword");
   }
 };
 
@@ -270,26 +271,26 @@ exports.resetPassword = async (req, res) => {
   try {
     const { email, otp, newPassword } = req.body;
     if (!email || !otp || !newPassword) {
-      return res.status(400).json({ message: "Sabhi fields zaroori hain" });
+      return res.status(400).json({ message: "All fields are required." });
     }
 
     const cleanEmail = normalizeEmail(email);
 
     const user = await User.findOne({ email: cleanEmail });
     if (!user || !user.resetOtp || !user.resetOtpExpiry) {
-      return res.status(400).json({ message: "Invalid ya expired OTP" });
+      return res.status(400).json({ message: "Invalid or expired OTP." });
     }
 
     if (Date.now() > user.resetOtpExpiry) {
       user.resetOtp = null;
       user.resetOtpExpiry = null;
       await user.save();
-      return res.status(400).json({ message: "OTP expire ho chuka hai, dobara request karein" });
+      return res.status(400).json({ message: "OTP has expired. Please request a new one." });
     }
 
     const isOtpValid = await bcrypt.compare(otp, user.resetOtp);
     if (!isOtpValid) {
-      return res.status(400).json({ message: "Invalid OTP" });
+      return res.status(400).json({ message: "Invalid OTP." });
     }
 
     user.password = await bcrypt.hash(newPassword, 10);
@@ -299,10 +300,10 @@ exports.resetPassword = async (req, res) => {
 
     console.log("✅ PASSWORD RESET SUCCESS →", user.email);
 
-    res.json({ message: "Password successfully reset ho gaya" });
+    res.json({ message: "Password reset successfully." });
   } catch (error) {
     console.log("❌ RESET PASSWORD ERROR →", error.message);
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "authController.resetPassword");
   }
 };
 
@@ -311,21 +312,21 @@ exports.changePassword = async (req, res) => {
   try {
     const { oldPassword, newPassword } = req.body;
     if (!oldPassword || !newPassword) {
-      return res.status(400).json({ message: "Sabhi fields zaroori hain" });
+      return res.status(400).json({ message: "All fields are required." });
     }
 
     const user = await User.findById(req.userId);
     if (!user) {
-      return res.status(404).json({ message: "User nahi mila" });
+      return res.status(404).json({ message: "User not found." });
     }
 
     const isMatch = await bcrypt.compare(oldPassword, user.password);
     if (!isMatch) {
-      return res.status(400).json({ message: "Purana password galat hai" });
+      return res.status(400).json({ message: "Current password is incorrect." });
     }
 
     if (oldPassword === newPassword) {
-      return res.status(400).json({ message: "Naya password purane se alag hona chahiye" });
+      return res.status(400).json({ message: "New password must be different from current password." });
     }
 
     user.password = await bcrypt.hash(newPassword, 10);
@@ -333,10 +334,10 @@ exports.changePassword = async (req, res) => {
 
     console.log("✅ PASSWORD CHANGE SUCCESS →", user.email);
 
-    res.json({ message: "Password successfully change ho gaya" });
+    res.json({ message: "Password changed successfully." });
   } catch (error) {
     console.log("❌ CHANGE PASSWORD ERROR →", error.message);
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "authController.changePassword");
   }
 };
 
@@ -345,11 +346,11 @@ exports.getNotificationSettings = async (req, res) => {
   try {
     const user = await User.findById(req.userId).select("emailNotifications");
     if (!user) {
-      return res.status(404).json({ message: "User nahi mila" });
+      return res.status(404).json({ message: "User not found." });
     }
     res.json({ emailNotifications: user.emailNotifications === true });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "authController.getNotificationSettings");
   }
 };
 
@@ -357,7 +358,7 @@ exports.updateNotificationSettings = async (req, res) => {
   try {
     const { emailNotifications } = req.body;
     if (typeof emailNotifications !== "boolean") {
-      return res.status(400).json({ message: "emailNotifications true ya false hona chahiye" });
+      return res.status(400).json({ message: "emailNotifications must be a boolean." });
     }
     const user = await User.findByIdAndUpdate(
       req.userId,
@@ -365,10 +366,10 @@ exports.updateNotificationSettings = async (req, res) => {
       { new: true }
     ).select("emailNotifications");
     if (!user) {
-      return res.status(404).json({ message: "User nahi mila" });
+      return res.status(404).json({ message: "User not found." });
     }
-    res.json({ message: "Setting save ho gayi", emailNotifications: user.emailNotifications });
+    res.json({ message: "Settings saved successfully.", emailNotifications: user.emailNotifications });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "authController.updateNotificationSettings");
   }
 };

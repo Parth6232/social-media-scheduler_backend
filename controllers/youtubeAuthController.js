@@ -75,7 +75,7 @@ exports.googleCallback = async (req, res) => {
         .send(
           renderResultPage(
             "Channel Not Found",
-            "Is account ka koi YouTube channel nahi mila. Pehle ek channel banao, phir dobara try karo.",
+            "No YouTube channel found for this account. Please create a channel first, then try again.",
             false
           )
         );
@@ -99,7 +99,7 @@ exports.googleCallback = async (req, res) => {
       { upsert: true, new: true }
     );
 
-    res.send(renderResultPage("Success!", "YouTube account connect ho gaya.", true));
+    res.send(renderResultPage("Success!", "YouTube account connected successfully.", true));
   } catch (error) {
     console.error(error);
     res.status(500).send(renderResultPage("Connection Failed", error.message, false));

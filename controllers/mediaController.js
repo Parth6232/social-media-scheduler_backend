@@ -3,6 +3,7 @@ const MusicTrack = require("../models/MusicTrack");
 const { EDIT_FILTERS } = require("../config/editRules");
 const { WATERMARK_PUBLIC_ID } = require("../config/watermark");
 const { searchFreeTracks } = require("../services/musicLibraryService");
+const { sendError } = require("../utils/errorHandler");
 
 function uploadBufferToCloudinary(buffer, resourceType, folder) {
     return new Promise((resolve, reject) => {
@@ -17,7 +18,7 @@ function uploadBufferToCloudinary(buffer, resourceType, folder) {
 // STEP 1: Raw media Cloudinary pe upload karo
 exports.uploadMedia = async (req, res) => {
     try {
-        if (!req.file) return res.status(400).json({ message: "Media file zaroori hai" });
+        if (!req.file) return res.status(400).json({ message: "Media file is required." });
         const isVideo = req.file.mimetype.startsWith("video/");
         const result = await uploadBufferToCloudinary(
             req.file.buffer,
@@ -33,7 +34,7 @@ exports.uploadMedia = async (req, res) => {
             height: result.height,
         });
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        return sendError(res, error, "mediaController.uploadMedia");
     }
 };
 
@@ -55,7 +56,7 @@ exports.getMusicTracks = async (req, res) => {
         }).sort({ createdAt: -1 });
         res.json(tracks);
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        return sendError(res, error, "mediaController.getMusicTracks");
     }
 };
 
@@ -63,7 +64,7 @@ exports.getMusicTracks = async (req, res) => {
 // karna. userId set nahi karte, isliye ye track sabko "shared" dikhta hai.
 exports.addMusicTrack = async (req, res) => {
     try {
-        if (!req.file) return res.status(400).json({ message: "Audio file zaroori hai" });
+        if (!req.file) return res.status(400).json({ message: "Audio file is required." });
         const result = await uploadBufferToCloudinary(req.file.buffer, "video", "socialblitz_music");
         const track = await MusicTrack.create({
             title: req.body.title || req.file.originalname,
@@ -75,7 +76,7 @@ exports.addMusicTrack = async (req, res) => {
         });
         res.status(201).json(track);
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        return sendError(res, error, "mediaController.addMusicTrack");
     }
 };
 
@@ -89,7 +90,7 @@ exports.addMusicTrack = async (req, res) => {
 // usi user ki "My Library" me dikhe, sabko nahi (dekho getMusicTracks upar).
 exports.uploadUserAudio = async (req, res) => {
     try {
-        if (!req.file) return res.status(400).json({ message: "Audio file zaroori hai" });
+        if (!req.file) return res.status(400).json({ message: "Audio file is required." });
         const result = await uploadBufferToCloudinary(req.file.buffer, "video", "socialblitz_music");
         const track = await MusicTrack.create({
             title: req.body.title || req.file.originalname.replace(/\.[^/.]+$/, ""),
@@ -102,7 +103,7 @@ exports.uploadUserAudio = async (req, res) => {
         });
         res.status(201).json(track);
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        return sendError(res, error, "mediaController.uploadUserAudio");
     }
 };
 
@@ -113,7 +114,7 @@ exports.searchFreeMusic = async (req, res) => {
         const tracks = await searchFreeTracks({ query: q });
         res.json(tracks);
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        return sendError(res, error, "mediaController.searchFreeMusic");
     }
 };
 
@@ -123,7 +124,7 @@ exports.searchFreeMusic = async (req, res) => {
 exports.importFreeTrack = async (req, res) => {
     try {
         const { previewUrl, title, artist, genre, duration } = req.body;
-        if (!previewUrl) return res.status(400).json({ message: "previewUrl zaroori hai" });
+        if (!previewUrl) return res.status(400).json({ message: "previewUrl is required." });
 
         const existing = await MusicTrack.findOne({ sourceUrl: previewUrl });
         if (existing) return res.json(existing);
@@ -145,7 +146,7 @@ exports.importFreeTrack = async (req, res) => {
 
         res.status(201).json(track);
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        return sendError(res, error, "mediaController.importFreeTrack");
     }
 };
 
@@ -191,7 +192,7 @@ exports.buildEditedUrl = async (req, res) => {
         } = req.body;
 
         if (!publicId || !resourceType) {
-            return res.status(400).json({ message: "publicId aur resourceType zaroori hain" });
+            return res.status(400).json({ message: "publicId and resourceType are required." });
         }
 
         const transformation = [];
@@ -301,6 +302,6 @@ exports.buildEditedUrl = async (req, res) => {
 
         res.json({ url: finalUrl });
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        return sendError(res, error, "mediaController.buildEditedUrl");
     }
 };

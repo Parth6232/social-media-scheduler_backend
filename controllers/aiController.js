@@ -2,6 +2,7 @@ const axios = require("axios");
 const sharp = require("sharp");
 const { GoogleGenerativeAI } = require("@google/generative-ai");
 const { POST_RULES } = require("../config/postRules");
+const { sendError } = require("../utils/errorHandler");
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
@@ -220,8 +221,7 @@ ${wantedKeys.map((k) => "  " + k).join(",\n")}
             hashtags: includeHashtags ? parsed.hashtags || [] : [],
         });
     } catch (error) {
-        console.error("AI caption generation failed:", error.message);
-        res.status(500).json({ message: "AI content generation failed. Please try again." });
+        return sendError(res, error, "aiController.generateContent");
     }
 };
 
@@ -296,11 +296,11 @@ exports.generatePlatformContent = async (req, res) => {
             return res.status(400).json({ message: "Topic/idea is required" });
         }
         if (!TONE_INSTRUCTIONS[tone]) {
-            return res.status(400).json({ message: "tone galat hai (hinglish/hindi/english)" });
+            return res.status(400).json({ message: "Invalid tone (choose hinglish, hindi, or english)." });
         }
         const wanted = [...new Set(platforms)].filter((p) => ADAPT_PLATFORMS.includes(p));
         if (!wanted.length) {
-            return res.status(400).json({ message: "Kam se kam ek platform chuno (youtube/instagram/facebook)" });
+            return res.status(400).json({ message: "Select at least one platform (youtube, instagram, or facebook)." });
         }
 
         const prompt = `You are a social media content expert. Topic/idea: "${topic.trim()}"
@@ -320,7 +320,7 @@ ${wanted.map((p) => "  " + PLATFORM_SPEC[p]).join(",\n")}
         try {
             parsed = JSON.parse(cleaned);
         } catch {
-            return res.status(502).json({ message: "AI ka jawab samajh nahi aaya. Dobara try karein." });
+            return res.status(502).json({ message: "Could not understand AI response. Please try again." });
         }
 
         const results = {};
@@ -330,8 +330,7 @@ ${wanted.map((p) => "  " + PLATFORM_SPEC[p]).join(",\n")}
 
         res.json({ tone, results });
     } catch (error) {
-        console.error("AI platform content generation failed:", error.message);
-        res.status(500).json({ message: "AI content generation failed. Please try again." });
+        return sendError(res, error, "aiController.generatePlatformContent");
     }
 };
 
@@ -384,7 +383,7 @@ function resolveSchedule(schedule, now = new Date()) {
         result = istToUtcDate(date, time);
     } else if (date) {
         result = istToUtcDate(date, "10:00");
-        warning = "Time nahi bola tha, isliye 10:00 AM (IST) rakha hai";
+        warning = "Time was not specified, defaulted to 10:00 AM (IST).";
     } else {
         result = istToUtcDate(getISTNowParts(now).date, time);
         if (result && result.getTime() <= now.getTime() + 60 * 1000) {
@@ -392,9 +391,9 @@ function resolveSchedule(schedule, now = new Date()) {
         }
     }
 
-    if (!result) return { scheduledAt: null, warning: "Time samajh nahi aaya, dobara chuno" };
+    if (!result) return { scheduledAt: null, warning: "Could not understand time. Please select again." };
     if (result.getTime() <= now.getTime()) {
-        return { scheduledAt: null, warning: "Ye time nikal chuka hai, dobara time chuno" };
+        return { scheduledAt: null, warning: "This time has already passed. Please select a future time." };
     }
     return { scheduledAt: result.toISOString(), warning };
 }
@@ -405,7 +404,7 @@ exports.parseCommand = async (req, res) => {
     try {
         const { text } = req.body;
         if (!text || !String(text).trim()) {
-            return res.status(400).json({ message: "text zaroori hai" });
+            return res.status(400).json({ message: "Text is required." });
         }
         const spoken = String(text).trim().slice(0, 500); // bahut lamba text kaat do
 
@@ -434,7 +433,7 @@ Resolve relative days like "aaj", "kal", "parso", "agle Monday" using the curren
         try {
             parsed = JSON.parse(cleaned);
         } catch {
-            return res.status(502).json({ message: "Command samajh nahi aaya. Dobara bolke try karein." });
+            return res.status(502).json({ message: "Could not understand command. Please try speaking again." });
         }
 
         const warnings = [];
@@ -449,7 +448,7 @@ Resolve relative days like "aaj", "kal", "parso", "agle Monday" using the curren
         const platforms = mentioned.filter((p) => rule.allowedPlatforms.includes(p));
         const dropped = mentioned.filter((p) => !platforms.includes(p));
         if (dropped.length) {
-            warnings.push(`${rule.label} ${dropped.join(", ")} par nahi ho sakta, isliye hata diya`);
+            warnings.push(`${rule.label} is not supported on ${dropped.join(", ")}, so it was removed.`);
         }
 
         const { scheduledAt, warning } = resolveSchedule(parsed.schedule);
@@ -470,8 +469,7 @@ Resolve relative days like "aaj", "kal", "parso", "agle Monday" using the curren
             missing,
         });
     } catch (error) {
-        console.error("AI parse-command failed:", error.message);
-        res.status(500).json({ message: "Command samajhne mein dikkat aayi. Please try again." });
+        return sendError(res, error, "aiController.parseCommand");
     }
 };
 
@@ -728,8 +726,7 @@ exports.generateImage = async (req, res) => {
 
         res.json({ image: `data:${image.mimeType};base64,${image.base64}` });
     } catch (error) {
-        console.error("AI image generation failed:", error.message);
-        res.status(500).json({ message: "AI image generation failed. Please try again." });
+        return sendError(res, error, "aiController.generateAIImage");
     }
 };
 exports.generateWithAutoModel = generateWithAutoModel;

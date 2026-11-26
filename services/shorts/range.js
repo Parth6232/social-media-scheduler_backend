@@ -50,8 +50,8 @@ function resolveRange(input, durationSec, limits = {}) {
     if (s === null && e === null) {
         if (duration > maxVideoSec) {
             throw rangeError(
-                `Video ${fmtTime(duration)} ki hai (limit ${maxVideoSec / 60} min). Itni lambi video se seedha shorts nahi ban sakte — ` +
-                    `please ${maxRangeSec / 60} min tak ka timestamp range chuno (jaise 10:00 se 30:00) aur dobara Generate karo.`,
+                `Video duration is ${fmtTime(duration)} (limit ${maxVideoSec / 60} min). Direct shorts generation is not supported for long videos — ` +
+                    `please select a timestamp range up to ${maxRangeSec / 60} min (e.g., 10:00 to 30:00) and click Generate again.`,
                 "VIDEO_TOO_LONG",
                 data
             );
@@ -64,16 +64,16 @@ function resolveRange(input, durationSec, limits = {}) {
     if (duration > 0) end = Math.min(end, duration);
 
     if (duration > 0 && start >= duration - 1) {
-        throw rangeError(`Start time (${fmtTime(start)}) video ki lambai (${fmtTime(duration)}) se bahar hai.`, "RANGE_INVALID", data);
+        throw rangeError(`Start time (${fmtTime(start)}) exceeds video duration (${fmtTime(duration)}).`, "RANGE_INVALID", data);
     }
     if (end <= start) {
-        throw rangeError("End time start time se bada hona chahiye.", "RANGE_INVALID", data);
+        throw rangeError("End time must be greater than start time.", "RANGE_INVALID", data);
     }
     if (end - start < MIN_RANGE_SEC) {
-        throw rangeError(`Range kam se kam 2 minute ka rakho (3 shorts ke liye jagah chahiye). Abhi ${fmtTime(end - start)} hai.`, "RANGE_TOO_SHORT", data);
+        throw rangeError(`Range must be at least 2 minutes long (needed for 3 shorts). Current duration is ${fmtTime(end - start)}.`, "RANGE_TOO_SHORT", data);
     }
     if (end - start > maxRangeSec + 1) {
-        throw rangeError(`Range max ${maxRangeSec / 60} minute ka ho sakta hai. Aapne ${fmtTime(end - start)} chuna hai.`, "RANGE_TOO_LONG", data);
+        throw rangeError(`Range can be at most ${maxRangeSec / 60} minutes. Selected duration is ${fmtTime(end - start)}.`, "RANGE_TOO_LONG", data);
     }
     return { start: Math.floor(start), end: Math.ceil(end) };
 }

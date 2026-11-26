@@ -8,6 +8,7 @@ const c = require("../controllers/shortsController");
 // public (video tag ke liye) — file naam/ID strictly validated hai
 router.get("/files/:jobId/:file", c.serveFile);
 
+router.get("/config", authMiddleware, c.getConfig);
 router.post("/source-info", authMiddleware, c.sourceInfo);
 // 1) YouTube Link se short banana
 router.post("/jobs", authMiddleware, upload.single("voiceover"), c.createJob);

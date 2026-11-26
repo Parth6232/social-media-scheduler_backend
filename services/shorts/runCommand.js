@@ -5,21 +5,27 @@ const { spawn } = require("child_process");
  * Run a command, stream stdout/stderr line-by-line.
  * @param {string} bin  - executable path
  * @param {string[]} args
- * @param {{ onLine?: (line: string) => void }} [opts]
+ * @param {{ onLine?: (line: string) => void, cwd?: string }} [opts]
  * @returns {Promise<void>}
  */
 function run(bin, args = [], opts = {}) {
     return new Promise((resolve, reject) => {
-        const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"] });
-        const onLine = opts.onLine || (() => {});
+        // cwd: renderer relative file names (ass=clip_1.ass, clip_1.mp4) isi folder me dhoondta/banata hai
+        const proc = spawn(bin, args, { stdio: ["ignore", "pipe", "pipe"], cwd: opts.cwd || undefined });
+        const onLine = opts.onLine || (() => { });
 
         let buf = "";
+        const tail = []; // aakhri output lines — fail hone par asli wajah error me jodne ke liye
         const handleChunk = (chunk) => {
             buf += chunk.toString();
             const lines = buf.split(/\r?\n/);
             buf = lines.pop(); // incomplete last line
             for (const line of lines) {
-                if (line.trim()) onLine(line);
+                if (line.trim()) {
+                    tail.push(line.trim());
+                    if (tail.length > 12) tail.shift();
+                    onLine(line);
+                }
             }
         };
 
@@ -29,7 +35,11 @@ function run(bin, args = [], opts = {}) {
         proc.on("error", (err) => reject(new Error(`Failed to start "${bin}": ${err.message}`)));
         proc.on("close", (code) => {
             if (code === 0) resolve();
-            else reject(new Error(`"${bin}" exited with code ${code}`));
+            else {
+                if (buf.trim()) tail.push(buf.trim());
+                const detail = tail.slice(-12).join(" | ").slice(0, 800);
+                reject(new Error(`"${bin}" exited with code ${code}${detail ? `. Output: ${detail}` : ""}`));
+            }
         });
     });
 }

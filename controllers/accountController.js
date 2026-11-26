@@ -1,4 +1,5 @@
 const ConnectedAccount = require("../models/ConnectedAccount");
+const { sendError } = require("../utils/errorHandler");
 
 // Logged-in user ke saare connected accounts return karo (tokens ke bina — security ke liye)
 exports.getMyAccounts = async (req, res) => {
@@ -8,7 +9,7 @@ exports.getMyAccounts = async (req, res) => {
     );
     res.json(accounts);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "accountController.getMyAccounts");
   }
 };
 
@@ -28,11 +29,11 @@ exports.disconnectAccount = async (req, res) => {
     const result = await ConnectedAccount.deleteMany(filter);
 
     if (result.deletedCount === 0) {
-      return res.status(404).json({ message: "Account nahi mila" });
+      return res.status(404).json({ message: "Account not found." });
     }
 
-    res.json({ message: `${platform} disconnected successfully` });
+    res.json({ message: `${platform} disconnected successfully.` });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "accountController.disconnectAccount");
   }
 };

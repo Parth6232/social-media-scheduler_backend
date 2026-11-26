@@ -4,6 +4,7 @@ const {
     refreshRecentStats,
     getExportCsv,
 } = require("../services/analyticsService");
+const { sendError } = require("../utils/errorHandler");
 
 const ALLOWED_PLATFORMS = ["youtube", "facebook", "instagram"];
 
@@ -11,9 +12,9 @@ const ALLOWED_PLATFORMS = ["youtube", "facebook", "instagram"];
 function readFilters(req) {
     const range = req.query.range || "30d";
     const platform = req.query.platform || null;
-    if (!Object.prototype.hasOwnProperty.call(RANGES, range)) return { error: "range galat hai (7d/30d/90d/all)" };
+    if (!Object.prototype.hasOwnProperty.call(RANGES, range)) return { error: "Invalid range parameter (use 7d, 30d, 90d, or all)." };
     if (platform && !ALLOWED_PLATFORMS.includes(platform)) {
-        return { error: "platform galat hai (youtube/facebook/instagram)" };
+        return { error: "Invalid platform parameter (use youtube, facebook, or instagram)." };
     }
     return { range, platform };
 }
@@ -26,8 +27,7 @@ exports.getAnalyticsOverview = async (req, res) => {
         const data = await getAnalytics(req.userId, { range: f.range, platform: f.platform });
         res.json(data);
     } catch (error) {
-        console.error("Analytics failed:", error.message);
-        res.status(500).json({ message: "Analytics load nahi ho paya. Please try again." });
+        return sendError(res, error, "analyticsController.getAnalyticsOverview");
     }
 };
 
@@ -42,16 +42,15 @@ exports.refreshAnalyticsStats = async (req, res) => {
         const wait = REFRESH_COOLDOWN_MS - (Date.now() - last);
         if (wait > 0) {
             return res.status(429).json({
-                message: "Stats abhi hi refresh hue hain. Thodi der baad try karein.",
+                message: "Stats were recently refreshed. Please try again shortly.",
                 retryAfterSec: Math.ceil(wait / 1000),
             });
         }
         lastRefreshAt.set(String(req.userId), Date.now());
         const result = await refreshRecentStats(req.userId);
-        res.json({ message: "Stats refresh ho gaye", ...result });
+        res.json({ message: "Stats refreshed successfully.", ...result });
     } catch (error) {
-        console.error("Analytics refresh failed:", error.message);
-        res.status(500).json({ message: "Stats refresh nahi ho paye. Please try again." });
+        return sendError(res, error, "analyticsController.refreshAnalyticsStats");
     }
 };
 
@@ -66,7 +65,6 @@ exports.exportAnalyticsCsv = async (req, res) => {
         res.setHeader("Content-Disposition", `attachment; filename="analytics-${f.range}-${day}.csv"`);
         res.send(csv);
     } catch (error) {
-        console.error("Analytics export failed:", error.message);
-        res.status(500).json({ message: "Export nahi ho paya. Please try again." });
+        return sendError(res, error, "analyticsController.exportAnalyticsCsv");
     }
 };

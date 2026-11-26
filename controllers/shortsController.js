@@ -7,6 +7,7 @@ const { getVideoInfo } = require("../services/shorts/videoSource");
 const { prepareSource, probe } = require("../services/shorts/downloader");
 const { enqueue, jobDirOf } = require("../services/shorts/jobRunner");
 const { resolveRange } = require("../services/shorts/range");
+const { sendError } = require("../utils/errorHandler");
 
 const ACTIVE = ["queued", "downloading", "transcribing", "analyzing", "rendering"];
 
@@ -17,8 +18,15 @@ const toNum = (v, def, min, max) => {
 };
 
 function handleError(res, error) {
-    if (error.name === "CastError") return res.status(400).json({ message: "Galat ID" });
-    res.status(error.status || 500).json({ message: error.message, code: error.shortsCode, data: error.data });
+    return sendError(res, error, "shorts");
+}
+
+// YouTube link feature band ho (Render) to saari link-wali APIs ko yahin rok do
+function youtubeBlocked(res) {
+    return res.status(400).json({
+        message: "YouTube link shorts feature is currently coming soon. Please upload a video file to generate shorts.",
+        code: "YOUTUBE_DISABLED",
+    });
 }
 
 function fileUrl(req, jobId, name) {
@@ -42,6 +50,7 @@ function serializeJob(req, job) {
         progress: j.progress,
         stage: j.stage,
         error: j.error,
+        errorDetail: process.env.NODE_ENV !== "production" ? j.errorDetail : undefined,
         warning: j.warning,
         createdAt: j.createdAt,
         clips: (j.clips || []).map((c) => ({
@@ -60,10 +69,19 @@ function serializeJob(req, job) {
     };
 }
 
+// GET /api/shorts/config  — frontend ko batata hai ki YouTube link allowed hai ya nahi + limits
+exports.getConfig = (req, res) => {
+    res.json({
+        youtubeEnabled: cfg.YOUTUBE_ENABLED,
+        limits: { maxMinutes: cfg.MAX_VIDEO_MINUTES, maxRangeMinutes: cfg.MAX_RANGE_MINUTES },
+    });
+};
+
 // POST /api/shorts/source-info   Body: { url }
 // Title + channel automatically fetch + batata hai ki video use karne ki permission hai ya nahi
 exports.sourceInfo = async (req, res) => {
     try {
+        if (!cfg.YOUTUBE_ENABLED) return youtubeBlocked(res);
         const info = await getVideoInfo(req.userId, req.body.url);
         res.json({ ...info, limits: { maxMinutes: cfg.MAX_VIDEO_MINUTES, maxRangeMinutes: cfg.MAX_RANGE_MINUTES } });
     } catch (e) {
@@ -79,7 +97,7 @@ async function createJobFrom(req, { url, options, rangeInput }) {
     options = { ...options, rangeStartSec: range ? range.start : null, rangeEndSec: range ? range.end : null };
     const active = await ShortJob.findOne({ userId: req.userId, status: { $in: ACTIVE } });
     if (active) {
-        const e = new Error("Aapka ek job pehle se chal raha hai. Use khatam hone do.");
+        const e = new Error("You already have a job running. Please wait for it to finish.");
         e.status = 409;
         throw e;
     }
@@ -104,8 +122,9 @@ async function createJobFrom(req, { url, options, rangeInput }) {
 //         voiceoverVolume, minSec, maxSec  + optional file: voiceover
 exports.createJob = async (req, res) => {
     try {
+        if (!cfg.YOUTUBE_ENABLED) return youtubeBlocked(res);
         const { url } = req.body;
-        if (!url) return res.status(400).json({ message: "YouTube link zaroori hai" });
+        if (!url) return res.status(400).json({ message: "YouTube link is required." });
 
         const originalAudio = toBool(req.body.originalAudio, true);
         const hasMusic = !!req.body.musicTrackId;
@@ -151,13 +170,13 @@ exports.createJobFromUpload = async (req, res) => {
     try {
         const videoFile = req.files && req.files.video && req.files.video[0];
         if (!videoFile) {
-            return res.status(400).json({ message: "Video file upload karna zaroori hai" });
+            return res.status(400).json({ message: "Video file is required." });
         }
 
         const active = await ShortJob.findOne({ userId: req.userId, status: { $in: ACTIVE } });
         if (active) {
             if (fs.existsSync(videoFile.path)) fs.unlinkSync(videoFile.path);
-            return res.status(409).json({ message: "Aapka ek job pehle se chal raha hai. Use khatam hone do." });
+            return res.status(409).json({ message: "You already have a job running. Please wait for it to finish." });
         }
 
         const videoId = `up_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -232,13 +251,13 @@ exports.createJobFromUpload = async (req, res) => {
 exports.regenerate = async (req, res) => {
     try {
         const old = await ShortJob.findOne({ _id: req.params.id, userId: req.userId });
-        if (!old) return res.status(404).json({ message: "Job nahi mila" });
+        if (!old) return res.status(404).json({ message: "Job not found." });
 
         let job;
         if (old.sourceUrl === "uploaded_file") {
             const active = await ShortJob.findOne({ userId: req.userId, status: { $in: ACTIVE } });
             if (active) {
-                return res.status(409).json({ message: "Aapka ek job pehle se chal raha hai. Use khatam hone do." });
+                return res.status(409).json({ message: "You already have a job running. Please wait for it to finish." });
             }
             job = await ShortJob.create({
                 userId: req.userId,
@@ -253,6 +272,7 @@ exports.regenerate = async (req, res) => {
                 options: old.options,
             });
         } else {
+            if (!cfg.YOUTUBE_ENABLED) return youtubeBlocked(res);
             job = await createJobFrom(req, {
                 url: old.sourceUrl,
                 options: old.options,
@@ -283,7 +303,7 @@ exports.regenerate = async (req, res) => {
 exports.getJob = async (req, res) => {
     try {
         const job = await ShortJob.findOne({ _id: req.params.id, userId: req.userId });
-        if (!job) return res.status(404).json({ message: "Job nahi mila" });
+        if (!job) return res.status(404).json({ message: "Job not found." });
         res.json(serializeJob(req, job));
     } catch (e) {
         handleError(res, e);
@@ -304,11 +324,11 @@ exports.listJobs = async (req, res) => {
 exports.deleteJob = async (req, res) => {
     try {
         const job = await ShortJob.findOne({ _id: req.params.id, userId: req.userId });
-        if (!job) return res.status(404).json({ message: "Job nahi mila" });
-        if (ACTIVE.includes(job.status)) return res.status(409).json({ message: "Chalte hue job ko delete nahi kar sakte" });
+        if (!job) return res.status(404).json({ message: "Job not found." });
+        if (ACTIVE.includes(job.status)) return res.status(409).json({ message: "Cannot delete an active job." });
         fs.rmSync(jobDirOf(job._id), { recursive: true, force: true });
         await job.deleteOne();
-        res.json({ message: "Delete ho gaya" });
+        res.json({ message: "Deleted successfully." });
     } catch (e) {
         handleError(res, e);
     }
@@ -325,9 +345,9 @@ async function findClip(req) {
 exports.downloadClip = async (req, res) => {
     try {
         const { job, clip } = await findClip(req);
-        if (!clip) return res.status(404).json({ message: "Clip nahi mili" });
+        if (!clip) return res.status(404).json({ message: "Clip not found." });
         const file = path.join(jobDirOf(job._id), "out", path.basename(clip.file));
-        if (!fs.existsSync(file)) return res.status(410).json({ message: "Clip file delete ho chuki hai, dobara generate karo" });
+        if (!fs.existsSync(file)) return res.status(410).json({ message: "This clip is no longer available. Please generate again." });
         res.download(file, `postpilot_short_${clip.index}.mp4`);
     } catch (e) {
         handleError(res, e);
@@ -341,12 +361,12 @@ exports.downloadClip = async (req, res) => {
 exports.clipToPost = async (req, res) => {
     try {
         const { job, clip } = await findClip(req);
-        if (!clip) return res.status(404).json({ message: "Clip nahi mili" });
+        if (!clip) return res.status(404).json({ message: "Clip not found." });
 
         let url = clip.cloudinaryUrl;
         if (!url) {
             const file = path.join(jobDirOf(job._id), "out", path.basename(clip.file));
-            if (!fs.existsSync(file)) return res.status(410).json({ message: "Clip file delete ho chuki hai, dobara generate karo" });
+            if (!fs.existsSync(file)) return res.status(410).json({ message: "This clip is no longer available. Please generate again." });
             const up = await cloudinary.uploader.upload(file, { resource_type: "video", folder: "socialblitz_shorts" });
             url = up.secure_url;
             clip.cloudinaryUrl = url;

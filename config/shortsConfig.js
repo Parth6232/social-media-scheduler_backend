@@ -42,6 +42,9 @@ module.exports = {
     YTDLP: resolveBin("YTDLP_BIN", "yt-dlp"),
     PYTHON: resolveBin("PYTHON_BIN", isWin ? "python" : "python3"),
 
+    // YouTube link se shorts: local me true (default), Render par env me YOUTUBE_ENABLED=false rakho => "Coming soon"
+    YOUTUBE_ENABLED: process.env.YOUTUBE_ENABLED !== "false",
+
     WHISPER_MODEL: process.env.WHISPER_MODEL || "base", // tiny / base / small / medium
 
     CLIP_COUNT: 3,

@@ -7,6 +7,7 @@ const { getBestTimes } = require("../services/bestTimeService");
 const { notifyPostEvent } = require("../services/notificationService");
 const cloudinary = require("../config/cloudinary");
 const { POST_RULES, isPlatformAllowed, isMediaTypeValid, isPlatformMediaCompatible } = require("../config/postRules");
+const { sendError, friendlyMessage } = require("../utils/errorHandler");
 
 // file ka buffer (memory storage se) seedha Cloudinary par upload karta hai.
 // Local disk ka use hi nahi hota, isliye Render/koi bhi free hosting pe safe hai.
@@ -43,15 +44,16 @@ async function publishPostNow(post) {
         result = await publishToInstagram(post.userId, post, target.pageId);
       } else {
         target.status = "failed";
-        target.error = "Platform abhi supported nahi hai";
+        target.error = "Platform is not supported yet.";
         continue;
       }
       target.status = "published";
       target.publishedUrl = result.url;
       target.platformPostId = result.platformPostId;
     } catch (error) {
+      console.error(`Post publishing failed for post ${post._id} on platform ${target.platform}:`, error?.stack || error);
       target.status = "failed";
-      target.error = error.message;
+      target.error = friendlyMessage(error).message;
     }
   }
 
@@ -94,7 +96,7 @@ exports.createPost = async (req, res) => {
     const userId = req.userId;
 
     if (!content || !platforms) {
-      return res.status(400).json({ message: "content aur platforms zaroori hain" });
+      return res.status(400).json({ message: "Content and platforms are required." });
     }
 
     const platformsArray = JSON.parse(platforms);
@@ -109,14 +111,14 @@ exports.createPost = async (req, res) => {
     const invalidPlatforms = platformsArray.filter((p) => !isPlatformAllowed(postType, p));
     if (invalidPlatforms.length > 0) {
       return res.status(400).json({
-        message: `${rule.label} sirf inn platforms par post ho sakta hai: ${rule.allowedPlatforms.join(", ")}. Ye allowed nahi: ${invalidPlatforms.join(", ")}`,
+        message: `${rule.label} can only be posted to: ${rule.allowedPlatforms.join(", ")}. Not allowed: ${invalidPlatforms.join(", ")}`,
       });
     }
 
     // NAYA STEP 3: media zaroori hai ya nahi, aur sahi type (image/video) hai ya nahi
     const hasMedia = !!req.file || !!req.body.mediaUrl;
     if (rule.requiresMedia && !hasMedia) {
-      return res.status(400).json({ message: `${rule.label} ke liye media (image/video) zaroori hai` });
+      return res.status(400).json({ message: `${rule.label} requires media (image/video).` });
     }
 
     // NAYA STEP 4: PLATFORM-LEVEL media compatibility check.
@@ -137,7 +139,7 @@ exports.createPost = async (req, res) => {
     if (incompatiblePlatforms.length > 0) {
       const mediaLabel = mediaKind === "none" ? "text-only" : mediaKind === "image" ? "photo" : "video";
       return res.status(400).json({
-        message: `${incompatiblePlatforms.join(", ")} par ${mediaLabel} post nahi ho sakta. Inn platforms ko hata do ya media badal do.`,
+        message: `Cannot post ${mediaLabel} to ${incompatiblePlatforms.join(", ")}. Please remove these platforms or choose different media.`,
       });
     }
 
@@ -148,9 +150,9 @@ exports.createPost = async (req, res) => {
       if (!isMediaTypeValid(postType, isVideo)) {
         const mediaMsg =
           rule.mediaType === "none"
-            ? "koi bhi media (image/video) allowed nahi hai, sirf text bhejo"
-            : `sirf ${rule.mediaType === "video" ? "video" : "image"} allowed hai`;
-        return res.status(400).json({ message: `${rule.label} ke liye ${mediaMsg}` });
+            ? "media is not allowed for this post type, please submit text only"
+            : `only ${rule.mediaType === "video" ? "video" : "image"} is allowed`;
+        return res.status(400).json({ message: `${rule.label} requires: ${mediaMsg}.` });
       }
 
       const uploadResult = await uploadBufferToCloudinary(req.file.buffer, isVideo);
@@ -160,7 +162,7 @@ exports.createPost = async (req, res) => {
       // "duration" (seconds) already milta hai, isliye alag se ffprobe nahi chahiye
       if (isVideo && rule.maxDurationSeconds && uploadResult.duration > rule.maxDurationSeconds) {
         return res.status(400).json({
-          message: `${rule.label} ke liye video ${rule.maxDurationSeconds} second se lamba nahi ho sakta (aapka video: ${Math.round(uploadResult.duration)} second)`,
+          message: `${rule.label} video cannot exceed ${rule.maxDurationSeconds} seconds (your video: ${Math.round(uploadResult.duration)} seconds).`,
         });
       }
     }
@@ -171,15 +173,15 @@ exports.createPost = async (req, res) => {
       if (!isMediaTypeValid(postType, isVideo)) {
         const mediaMsg =
           rule.mediaType === "none"
-            ? "koi bhi media (image/video) allowed nahi hai, sirf text bhejo"
-            : `sirf ${rule.mediaType === "video" ? "video" : "image"} allowed hai`;
-        return res.status(400).json({ message: `${rule.label} ke liye ${mediaMsg}` });
+            ? "media is not allowed for this post type, please submit text only"
+            : `only ${rule.mediaType === "video" ? "video" : "image"} is allowed`;
+        return res.status(400).json({ message: `${rule.label} requires: ${mediaMsg}.` });
       }
       mediaUrl = req.body.mediaUrl;
       if (isVideo && rule.maxDurationSeconds && req.body.mediaDuration &&
         Number(req.body.mediaDuration) > rule.maxDurationSeconds) {
         return res.status(400).json({
-          message: `${rule.label} ke liye video ${rule.maxDurationSeconds} second se lamba nahi ho sakta`,
+          message: `${rule.label} video cannot exceed ${rule.maxDurationSeconds} seconds.`,
         });
       }
     }
@@ -212,9 +214,9 @@ exports.createPost = async (req, res) => {
       notifyPostEvent(post, "scheduled");
     }
 
-    res.status(201).json({ message: "Post created", post, instant: isInstant });
+    res.status(201).json({ message: isInstant ? "Post published successfully." : "Post scheduled successfully.", post, instant: isInstant });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "postController.createPost");
   }
 };
 
@@ -230,7 +232,7 @@ exports.getMyPosts = async (req, res) => {
     const posts = await Post.find(filter).sort({ scheduledAt: -1 });
     res.json(posts);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "postController.getMyPosts");
   }
 };
 
@@ -258,7 +260,7 @@ exports.getPlatformSummary = async (req, res) => {
 
     res.json(summary);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "postController.getPlatformSummary");
   }
 };
 exports.publishPostNow = publishPostNow;
@@ -269,12 +271,12 @@ exports.getBestTime = async (req, res) => {
     const { platform } = req.query;
     const allowed = ["youtube", "facebook", "instagram"];
     if (platform && !allowed.includes(platform)) {
-      return res.status(400).json({ message: "platform galat hai (youtube/facebook/instagram)" });
+      return res.status(400).json({ message: "Invalid platform (use youtube, facebook, or instagram)." });
     }
     const result = await getBestTimes(req.userId, platform);
     res.json(result);
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "postController.getBestTime");
   }
 };
 
@@ -285,12 +287,12 @@ exports.refreshPostStats = async (req, res) => {
   try {
     const post = await Post.findOne({ _id: req.params.id, userId: req.userId });
     if (!post) {
-      return res.status(404).json({ message: "Post nahi mila" });
+      return res.status(404).json({ message: "Post not found." });
     }
     await refreshStatsForPost(post);
-    res.json({ message: "Stats refresh ho gaye", post });
+    res.json({ message: "Stats refreshed successfully.", post });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "postController.refreshPostStats");
   }
 };
 
@@ -302,12 +304,12 @@ exports.deletePostTarget = async (req, res) => {
     const { id, platform } = req.params;
     const post = await Post.findOne({ _id: id, userId: req.userId });
     if (!post) {
-      return res.status(404).json({ message: "Post nahi mila" });
+      return res.status(404).json({ message: "Post not found." });
     }
 
     const targetIndex = post.targets.findIndex((t) => t.platform === platform);
     if (targetIndex === -1) {
-      return res.status(404).json({ message: "Is platform ka target nahi mila" });
+      return res.status(404).json({ message: "Target for this platform not found." });
     }
 
     post.targets.splice(targetIndex, 1);
@@ -315,7 +317,7 @@ exports.deletePostTarget = async (req, res) => {
     // Agar ye is post ka aakhri target tha, to poori post hi hata do
     if (post.targets.length === 0) {
       await Post.deleteOne({ _id: post._id });
-      return res.json({ message: "Post history se hata diya gaya", deleted: true });
+      return res.json({ message: "Post deleted from history successfully.", deleted: true });
     }
 
     // NAYA: target delete hone ke baad post.status STALE reh jaata tha
@@ -331,8 +333,8 @@ exports.deletePostTarget = async (req, res) => {
     }
 
     await post.save();
-    res.json({ message: "Platform history se hata diya gaya", deleted: false, post });
+    res.json({ message: "Platform target removed from history successfully.", deleted: false, post });
   } catch (error) {
-    res.status(500).json({ message: error.message });
+    return sendError(res, error, "postController.deletePostTarget");
   }
 };
