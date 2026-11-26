@@ -65,7 +65,7 @@ function getProxyArgs() {
 async function getVideoInfo(userId, url) {
     const videoId = extractVideoId(url);
     if (!videoId) {
-        const e = new Error("Galat YouTube link diya hai. youtube.com/watch?v=... ya youtu.be/... chahiye.");
+        const e = new Error("Please enter a valid YouTube link (youtube.com/watch?v=... or youtu.be/...).");
         e.status = 400;
         throw e;
     }
@@ -73,25 +73,44 @@ async function getVideoInfo(userId, url) {
     const watchUrl = `https://www.youtube.com/watch?v=${videoId}`;
 
     // yt-dlp se JSON metadata lo (download bilkul nahi hoga)
-    const args = [
+    // Fallback loop: try multiple player clients in order until one succeeds.
+    const cookiesArgs = getCookiesArgs();
+    const hasCookies = cookiesArgs.length > 0;
+
+    // Base args shared by every attempt (cookies + proxy + user-agent)
+    const baseArgs = [
         "--dump-json",
         "--no-playlist",
         "--no-warnings",
         "--skip-download",
         "--no-check-certificates",
         "--user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "--extractor-args", "youtube:player_client=tv",
-        ...getCookiesArgs(),
+        ...cookiesArgs,
         ...getProxyArgs(),
-        watchUrl,
     ];
 
+    // Client order: when cookies are present, prefer "web,mweb" first (authenticated session).
+    const clients = hasCookies
+        ? ["web,mweb", null, "tv", "android_vr", "web_embedded", "mweb,android"]
+        : [null, "tv", "android_vr", "web_embedded", "mweb,android"];
+
     let raw;
-    try {
-        raw = await capture(cfg.YTDLP, args);
-    } catch (err) {
-        const e = new Error(`Video ki info fetch nahi ho payi. YouTube link check karo ya baad me try karo. (${err.message})`);
+    let lastErr;
+    for (const client of clients) {
+        const extraArgs = client ? ["--extractor-args", `youtube:player_client=${client}`] : [];
+        try {
+            raw = await capture(cfg.YTDLP, [...baseArgs, ...extraArgs, watchUrl]);
+            lastErr = null;
+            break; // success — stop trying
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+
+    if (lastErr) {
+        const e = new Error(lastErr.message); // preserve raw yt-dlp stderr for logs
         e.status = 502;
+        e.userMessage = "We couldn't fetch this video's details right now. YouTube may be blocking the request. Please try again later or upload the video file instead.";
         throw e;
     }
 
@@ -101,7 +120,7 @@ async function getVideoInfo(userId, url) {
         const firstLine = raw.trim().split(/\r?\n/)[0];
         info = JSON.parse(firstLine);
     } catch (_) {
-        const e = new Error("Video metadata parse nahi ho payi.");
+        const e = new Error("We couldn't read this video's details.");
         e.status = 502;
         throw e;
     }
@@ -111,8 +130,8 @@ async function getVideoInfo(userId, url) {
     const maxSec = cfg.MAX_VIDEO_MINUTES * 60;
     if (durationSec > maxSec) {
         const e = new Error(
-            `Video ${Math.round(durationSec / 60)} minute ki hai (limit ${cfg.MAX_VIDEO_MINUTES} min). ` +
-            `Itni lambi video se seedha shorts nahi ban sakte — please ${cfg.MAX_RANGE_MINUTES} min tak ka timestamp range chuno.`
+            `This video is ${Math.round(durationSec / 60)} minutes long (limit ${cfg.MAX_VIDEO_MINUTES} min). ` +
+            `Please pick a ${cfg.MAX_RANGE_MINUTES}-minute timestamp range.`
         );
         e.status = 422;
         e.shortsCode = "VIDEO_TOO_LONG";

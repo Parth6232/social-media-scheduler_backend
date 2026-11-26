@@ -25,6 +25,15 @@ function friendlyMessage(error) {
     };
   }
 
+  // 0. Explicit user-facing message set by the caller — always honour it.
+  if (error.userMessage && typeof error.userMessage === "string" && error.userMessage.trim()) {
+    return {
+      status: Number(error.status) || 500,
+      message: error.userMessage,
+      code: error.shortsCode || error.code,
+    };
+  }
+
   const code = error.shortsCode || error.code;
   const status = Number(error.status || error.statusCode) || undefined;
   const errorName = error.name || "";
